@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>スマホ検品ポカヨケ（カメラ照合）</title>
+
+  <!-- カメラでバーコード/QRコードを読み取るための外部部品（ライブラリ） -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+  <style>
+    /* 全体のデザイン（視認性の高い配色・14px以上の文字サイズ） */
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #F5F3F2;
+      color: #1A005D;
+      margin: 0;
+      padding: 12px;
+      text-align: center;
+      font-size: 16px;
+    }
+    .container {
+      max-width: 500px;
+      margin: 0 auto;
+      background-color: #FFFFFF;
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0 0 12px 0;
+      border-bottom: 3px solid #1A005D;
+      padding-bottom: 8px;
+    }
+
+    /* 判定結果の大きな表示エリア */
+    #statusBox {
+      font-size: 22px;
+      font-weight: bold;
+      padding: 16px 10px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      background-color: #E8E6E4;
+      color: #1A005D;
+    }
+    .status-ok {
+      background-color: #8EC300 !important;
+      color: #FFFFFF !important;
+    }
+    .status-ng {
+      background-color: #D93025 !important;
+      color: #FFFFFF !important;
+    }
+
+    /* カメラ映像エリア */
+    #reader {
+      width: 100%;
+      min-height: 220px;
+      background-color: #222222;
+      border-radius: 8px;
+      overflow: hidden;
+      margin-bottom: 12px;
+      display: none; /* スキャン中だけ表示 */
+    }
+
+    /* 読み取り値表示ボックス */
+    .code-row {
+      background-color: #F5F3F2;
+      border-left: 5px solid #1A005D;
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      text-align: left;
+    }
+    .code-label {
+      font-size: 14px;
+      font-weight: bold;
+      color: #555555;
+    }
+    .code-value {
+      font-size: 20px;
+      font-weight: bold;
+      color: #1A005D;
+      word-break: break-all;
+      margin-top: 4px;
+    }
+
+    /* ボタン類（手袋や片手でも押しやすいサイズ） */
+    button {
+      width: 100%;
+      padding: 14px;
+      font-size: 18px;
+      font-weight: bold;
+      border: none;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background-color: #1A005D;
+      color: #FFFFFF;
+    }
+    .btn-step2 {
+      background-color: #2E5AAC;
+      color: #FFFFFF;
+    }
+    .btn-stop {
+      background-color: #666666;
+      color: #FFFFFF;
+      display: none;
+    }
+    .btn-unlock {
+      background-color: #D93025;
+      color: #FFFFFF;
+      display: none;
+      font-size: 20px;
+      padding: 18px;
+      border: 3px solid #7A0000;
+    }
+
+    /* オプション・実績カウント */
+    .option-box {
+      text-align: left;
+      font-size: 15px;
+      margin: 8px 0 12px;
+      padding: 8px 10px;
+      background-color: #F5F3F2;
+      border-radius: 6px;
+    }
+    .option-box input {
+      transform: scale(1.3);
+      margin-right: 8px;
+    }
+    .counter {
+      display: flex;
+      justify-content: space-around;
+      font-size: 16px;
+      font-weight: bold;
+      padding-top: 10px;
+      border-top: 1px solid #DDDDDD;
+    }
+    .count-ok { color: #5C8200; }
+    .count-ng { color: #D93025; }
+    .btn-reset {
+      background-color: transparent;
+      color: #666666;
+      font-size: 14px;
+      text-decoration: underline;
+      padding: 6px;
+      margin-top: 6px;
+      width: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>検品ポカヨケ（カメラ照合）</h1>
+
+    <!-- 最初に1回だけ押してもらうボタン（iPhoneで音を鳴らすための必須手順） -->
+    <div id="startScreen">
+      <p style="font-size:15px; line-height:1.6;">
+        下のボタンを押して検品を開始してください。<br>
+        カメラの使用許可が出たら「許可」を選びます。
+      </p>
+      <button id="initBtn" class="btn-primary">検品を開始する（音ON）</button>
+    </div>
+
+    <!-- メインの検品画面（開始後に表示） -->
+    <div id="mainScreen" style="display:none;">
+      <!-- 判定結果エリア -->
+      <div id="statusBox">① 指示書をスキャンしてください</div>
+
+      <!-- NG時の強制ロック解除ボタン -->
+      <button id="unlockBtn" class="btn-unlock">ミスを確認しました（ロック解除）</button>
+
+      <!-- カメラ映像が表示される場所 -->
+      <div id="reader"></div>
+      <button id="stopCamBtn" class="btn-stop">カメラを閉じる</button>
+
+      <!-- 読み取ったコードの表示 -->
+      <div class="code-row">
+        <div class="code-label">① 指示書（基準コード）</div>
+        <div id="expectedDisplay" class="code-value">未スキャン</div>
+      </div>
+      <div class="code-row">
+        <div class="code-label">② 商品（照合コード）</div>
+        <div id="actualDisplay" class="code-value">未スキャン</div>
+      </div>
+
+      <!-- スキャン起動ボタン -->
+      <button id="scanStep1Btn" class="btn-primary">① 指示書をスキャン</button>
+      <button id="scanStep2Btn" class="btn-step2" disabled>② 商品をスキャン</button>
+
+      <!-- 連続検品オプション -->
+      <div class="option-box">
+        <label>
+          <input type="checkbox" id="keepOrderCheck">
+          ①指示書を固定する（同じ商品を複数個チェックする時）
+        </label>
+      </div>
+
+      <!-- 実績カウンター -->
+      <div class="counter">
+        <div class="count-ok">OK：<span id="okCount">0</span> 件</div>
+        <div class="count-ng">NG：<span id="ngCount">0</span> 件</div>
+      </div>
+      <button id="resetBtn" class="btn-reset">表示と件数をリセット</button>
+    </div>
+  </div>
+
+  <script>
+    // --- 1. 画面の部品を変数にまとめる ---
+    const startScreen = document.getElementById("startScreen");
+    const mainScreen = document.getElementById("mainScreen");
+    const initBtn = document.getElementById("initBtn");
+
+    const statusBox = document.getElementById("statusBox");
+    const unlockBtn = document.getElementById("unlockBtn");
+    const readerEl = document.getElementById("reader");
+    const stopCamBtn = document.getElementById("stopCamBtn");
+
+    const expectedDisplay = document.getElementById("expectedDisplay");
+    const actualDisplay = document.getElementById("actualDisplay");
+    const scanStep1Btn = document.getElementById("scanStep1Btn");
+    const scanStep2Btn = document.getElementById("scanStep2Btn");
+    const keepOrderCheck = document.getElementById("keepOrderCheck");
+
+    const okCountEl = document.getElementById("okCount");
+    const ngCountEl = document.getElementById("ngCount");
+    const resetBtn = document.getElementById("resetBtn");
+
+    // --- 2. 状態を管理する変数 ---
+    let audioCtx = null;
+    let html5QrCode = null;
+    let isScanning = false;
+    let isLocked = false;
+    let expectedCode = "";
+    let okCount = 0;
+    let ngCount = 0;
+
+    // --- 3. 検品開始ボタンの処理 ---
+    initBtn.addEventListener("click", () => {
+      // iPhone/Androidでビープ音を鳴らす準備
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+      // 対応するバーコードの種類を指定（QR＋物流でよく使う1次元バーコード）
+      const formats = [
+        Html5QrcodeSupportedFormats.QR_CODE,
+        Html5QrcodeSupportedFormats.EAN_13,   // 一般的なJANコード（13桁）
+        Html5QrcodeSupportedFormats.EAN_8,    // 短縮JANコード（8桁）
+        Html5QrcodeSupportedFormats.CODE_128, // 物流ラベルでよく使われる規格
+        Html5QrcodeSupportedFormats.CODE_39,
+        Html5QrcodeSupportedFormats.ITF,      // 段ボール箱の集合包装コード
+        Html5QrcodeSupportedFormats.UPC_A
+      ];
+
+      html5QrCode = new Html5Qrcode("reader", {
+        formatsToSupport: formats,
+        verbose: false
+      });
+
+      startScreen.style.display = "none";
+      mainScreen.style.display = "block";
+    });
+
+    // --- 4. 音と振動（ポカヨケのフィードバック） ---
+    function playTone(freq, durationSec) {
+      if (!audioCtx) return;
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + durationSec);
+    }
+
+    function notifyOk() {
+      playTone(1046, 0.08); // 高い音「ピ」
+      setTimeout(() => playTone(1568, 0.14), 90); // さらに高い音「ポッ」
+      if (navigator.vibrate) navigator.vibrate(80); // Androidのみ短く振動
+    }
+
+    function notifyNg() {
+      playTone(200, 0.45); // 低い警告音「ブブーッ」
+      if (navigator.vibrate) navigator.vibrate([250, 100, 250]); // Androidのみ強く2回振動
+    }
+
+    // --- 5. カメラを起動してスキャンする処理 ---
+    async function startScan(step) {
+      if (isLocked || isScanning) return;
+
+      isScanning = true;
+      readerEl.style.display = "block";
+      stopCamBtn.style.display = "block";
+      scanStep1Btn.disabled = true;
+      scanStep2Btn.disabled = true;
+
+      statusBox.className = "";
+      statusBox.textContent = (step === 1)
+        ? "① 指示書のコードを枠内に合わせてください"
+        : "② 商品のコードを枠内に合わせてください";
+
+      try {
+        await html5QrCode.start(
+          { facingMode: "environment" }, // 背面カメラを優先
+          {
+            fps: 10,
+            // 横長の読み取り枠（1次元バーコードもQRも合わせやすい比率）
+            qrbox: { width: 260, height: 140 }
+          },
+          (decodedText) => {
+            // 読み取り成功時（二重読み防止のため即座にカメラ停止）
+            if (!isScanning) return;
+            handleScanSuccess(step, decodedText.trim());
+          },
+          () => {
+            // 読み取り待機中のフレームエラーは無視
+          }
+        );
+      } catch (err) {
+        isScanning = false;
+        readerEl.style.display = "none";
+        stopCamBtn.style.display = "none";
+        updateButtonState();
+        statusBox.className = "status-ng";
+        statusBox.textContent = "カメラ起動エラー：HTTPS環境か・カメラ許可を確認してください";
+      }
+    }
+
+    // カメラを安全に停止する処理
+    async function stopCamera() {
+      if (html5QrCode && isScanning) {
+        try {
+          await html5QrCode.stop();
+        } catch (e) {
+          // 既に停止している場合は無視
+        }
+      }
+      isScanning = false;
+      readerEl.style.display = "none";
+      stopCamBtn.style.display = "none";
+    }
+
+    // --- 6. 読み取り成功後の照合・ポカヨケ判定 ---
+    async function handleScanSuccess(step, code) {
+      await stopCamera();
+
+      if (step === 1) {
+        // ① 指示書コードを記憶
+        expectedCode = code;
+        expectedDisplay.textContent = expectedCode;
+        actualDisplay.textContent = "未スキャン";
+        playTone(880, 0.08); // 受付音「ピッ」
+
+        statusBox.className = "";
+        statusBox.textContent = "次に ② 商品をスキャンしてください";
+        updateButtonState();
+      } else {
+        // ② 商品コードと照合判定
+        actualDisplay.textContent = code;
+
+        if (expectedCode !== "" && expectedCode === code) {
+          // --- OKのとき ---
+          okCount++;
+          okCountEl.textContent = okCount;
+          statusBox.textContent = "OK！（一致しました）";
+          statusBox.className = "status-ok";
+          notifyOk();
+
+          // 「指示書を固定」にチェックがなければ、次の作業のため指示書をクリア
+          if (!keepOrderCheck.checked) {
+            expectedCode = "";
+          }
+          updateButtonState();
+        } else {
+          // --- NGのとき（強制ロック発動） ---
+          ngCount++;
+          ngCountEl.textContent = ngCount;
+          statusBox.textContent = "NG！商品が違います";
+          statusBox.className = "status-ng";
+          notifyNg();
+
+          // 強制ロック：解除ボタンを押すまでスキャンボタンを無効化
+          isLocked = true;
+          scanStep1Btn.disabled = true;
+          scanStep2Btn.disabled = true;
+          unlockBtn.style.display = "block";
+        }
+      }
+    }
+
+    // ボタンの押しやすさを状態に応じて制御
+    function updateButtonState() {
+      if (isLocked) {
+        scanStep1Btn.disabled = true;
+        scanStep2Btn.disabled = true;
+        return;
+      }
+      scanStep1Btn.disabled = false;
+      scanStep2Btn.disabled = (expectedCode === "");
+    }
+
+    // --- 7. 各種ボタンの動作登録 ---
+    scanStep1Btn.addEventListener("click", () => startScan(1));
+    scanStep2Btn.addEventListener("click", () => startScan(2));
+
+    stopCamBtn.addEventListener("click", async () => {
+      await stopCamera();
+      statusBox.className = "";
+      statusBox.textContent = expectedCode ? "② 商品をスキャンしてください" : "① 指示書をスキャンしてください";
+      updateButtonState();
+    });
+
+    unlockBtn.addEventListener("click", () => {
+      isLocked = false;
+      unlockBtn.style.display = "none";
+      actualDisplay.textContent = "再スキャン待ち";
+      statusBox.className = "";
+      statusBox.textContent = "② 正しい商品を再スキャンしてください";
+      updateButtonState();
+    });
+
+    resetBtn.addEventListener("click", async () => {
+      if (isLocked) return; // ロック中は誤リセット防止
+      await stopCamera();
+      expectedCode = "";
+      okCount = 0;
+      ngCount = 0;
+      expectedDisplay.textContent = "未スキャン";
+      actualDisplay.textContent = "未スキャン";
+      okCountEl.textContent = "0";
+      ngCountEl.textContent = "0";
+      statusBox.className = "";
+      statusBox.textContent = "① 指示書をスキャンしてください";
+      updateButtonState();
+    });
+  </script>
+</body>
+</html>
