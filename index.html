@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>WMS連携 検品ポカヨケ</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  :root{--nv:#1A005D;--gn:#8EC300;--gy:#F5F3F2;--rd:#D93025;--or:#E67E22;}
+  *{box-sizing:border-box;}
+  body{font-family:sans-serif;background:var(--gy);color:var(--nv);margin:0;padding:10px;font-size:15px;}
+  .app{max-width:600px;margin:0 auto;background:#fff;border-radius:10px;padding:12px;box-shadow:0 2px 6px rgba(0,0,0,.1);}
+  header{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid var(--nv);padding-bottom:6px;margin-bottom:10px;}
+  h1{font-size:17px;margin:0;}
+  .sec{background:var(--gy);border-radius:8px;padding:10px;margin-bottom:10px;}
+  .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;}
+  .row>*{flex:1;min-width:110px;}
+  button,.file-btn{font-size:14px;font-weight:bold;padding:10px;border:none;border-radius:6px;cursor:pointer;text-align:center;}
+  button:disabled{opacity:.4;cursor:not-allowed;}
+  .b-nv{background:var(--nv);color:#fff;}
+  .b-gn{background:var(--gn);color:#fff;}
+  .b-rd{background:var(--rd);color:#fff;}
+  .b-ol{background:#fff;color:var(--nv);border:2px solid var(--nv);}
+  .b-or{background:var(--or);color:#fff;border:2px solid var(--or);}
+  .tabs{display:flex;gap:6px;margin-bottom:10px;}
+  .tab{flex:1;background:#E2DFDC;color:var(--nv);padding:10px 4px;}
+  .tab.on{background:var(--nv);color:#fff;}
+  #st{font-size:17px;font-weight:bold;text-align:center;padding:12px;border-radius:8px;background:#E8E6E4;margin-bottom:10px;}
+  .ok{background:var(--gn)!important;color:#fff;}
+  .done{background:#1E7E34!important;color:#fff;}
+  .ng{background:var(--rd)!important;color:#fff;}
+  #unlock{width:100%;padding:16px;font-size:18px;border:3px solid #7A0000;margin-bottom:10px;display:none;}
+  #reader{width:100%;min-height:200px;background:#222;border-radius:8px;overflow:hidden;margin:8px 0;display:none;}
+  input[type=text],select{width:100%;padding:10px;font-size:16px;border:2px solid var(--nv);border-radius:6px;background:#fff;color:var(--nv);}
+  .box-area{background:#fff;border:2px solid var(--gn);border-radius:8px;padding:10px;margin-bottom:10px;}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;}
+  .chip{padding:6px 10px;font-size:13px;background:var(--gy);color:var(--nv);border:1px solid #ccc;}
+  .chip.cur{background:var(--gn);color:#fff;border-color:var(--gn);}
+  table{width:100%;border-collapse:collapse;font-size:14px;background:#fff;margin-top:6px;}
+  th,td{border:1px solid #ddd;padding:7px 5px;text-align:left;}
+  th{background:var(--nv);color:#fff;font-size:12px;}
+  .num{text-align:right;font-weight:bold;white-space:nowrap;}
+  .r-done{background:#EEF7D6;}
+  .r-hi{outline:2px solid var(--gn);}
+  .note{font-size:12px;color:#555;margin-top:4px;line-height:1.4;}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>WMS連携 検品ポカヨケ</h1>
+    <button id="sndBtn" class="b-ol" style="padding:5px 10px;font-size:12px;">音：OFF</button>
+  </header>
+
+  <!-- #1 WMS CSV取込 -->
+  <div class="sec">
+    <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px;">
+      <span>① WMSデータ（CSV）取込</span>
+      <span id="meta" style="font-size:12px;color:#555;">未読込</span>
+    </div>
+    <div class="row">
+      <label class="file-btn b-nv">CSV読込<input type="file" id="csvIn" accept=".csv,.txt" style="display:none;"></label>
+      <button id="sampleBtn" class="b-ol">テストデータ読込</button>
+      <button id="tplBtn" class="b-ol">見本CSV保存</button>
+    </div>
+    <div class="note">列順：オーダー番号,商品コード,商品名,予定数,ケースコード(任意),ケース入数(任意)</div>
+  </div>
+
+  <!-- #2 シングル / #3 トータル切替 -->
+  <div class="tabs">
+    <button id="tSingle" class="tab on">シングル（オーダー別・箱数）</button>
+    <button id="tTotal" class="tab">トータル（総量合算）</button>
+  </div>
+
+  <!-- ステータス＆NG強制ロック -->
+  <div id="st">まず「CSV読込」または「テストデータ読込」を押してください</div>
+  <button id="unlock" class="b-rd">ミスを確認しました（ロック解除）</button>
+
+  <!-- #5,#6 オーダー選択＆ダンボール個口管理 -->
+  <div id="singleUI" style="display:none;">
+    <div class="sec">
+      <div style="font-weight:bold;font-size:13px;margin-bottom:4px;">② オーダー選択（選択 または オーダー番号スキャン）</div>
+      <select id="ordSel"></select>
+    </div>
+    <div class="box-area">
+      <div style="display:flex;justify-content:space-between;font-weight:bold;">
+        <span>📦 ダンボール個口数</span>
+        <span style="background:var(--nv);color:#fff;padding:2px 10px;border-radius:12px;">合計 <span id="boxTot">1</span> 箱</span>
+      </div>
+      <div id="boxChips" class="chips"></div>
+      <div class="row">
+        <button id="addBox" class="b-gn">＋ 次の箱を追加</button>
+        <button id="delBox" class="b-ol">空の箱を削除</button>
+      </div>
+      <div id="boxInfo" class="note">現在の箱の中身：なし</div>
+    </div>
+  </div>
+
+  <!-- #4 QR/バーコード & #7 バラ/ケース切替 -->
+  <div id="scanUI" class="sec" style="display:none;">
+    <div class="row" style="margin-top:0;margin-bottom:8px;">
+      <button id="uPiece" class="b-nv">バラ（+1・原則）</button>
+      <button id="uCase" class="b-ol">ケース（+入数・1回解除）</button>
+    </div>
+    <div class="row" style="margin-top:0;">
+      <button id="camOn" class="b-nv">📷 カメラ起動（QR・バーコード）</button>
+      <button id="camOff" class="b-ol" style="display:none;">カメラ停止</button>
+    </div>
+    <div id="reader"></div>
+    <div style="display:flex;gap:6px;margin-top:8px;">
+      <input type="text" id="codeIn" placeholder="Bluetoothスキャナー / 手入力" autocomplete="off">
+      <button id="codeGo" class="b-nv" style="width:80px;">照合</button>
+    </div>
+  </div>
+
+  <!-- 進捗テーブル＆CSV出力 -->
+  <div id="listUI" style="display:none;">
+    <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px;">
+      <span id="prog">進捗：0 / 0</span>
+      <span id="ngCnt" style="color:var(--rd);">NG：0件</span>
+    </div>
+    <table>
+      <thead><tr><th>商品名 / コード</th><th class="num">入数</th><th class="num">済/計</th><th class="num">残</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div class="row" style="margin-top:10px;">
+      <button id="expBtn" class="b-gn">実績・箱数CSV出力</button>
+      <button id="rstBtn" class="b-ol">カウントリセット</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let rows=[], mode="single", oid="", sState={}, tState={}, unit="piece", locked=false, ngNum=0, hiCode="";
+let actx=null, snd=false, qr=null, scanning=false, lastTs=0;
+const $=id=>document.getElementById(id);
+const norm=s=>String(s||"").trim().replace(/[！-～]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+const esc=s=>String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+
+function onSound(){
+  if(!actx) actx=new (window.AudioContext||window.webkitAudioContext)();
+  if(actx.state==="suspended") actx.resume();
+  snd=true; $("sndBtn").textContent="音：ON"; $("sndBtn").className="b-gn";
+}
+function tone(f,d,t="sine"){
+  if(!snd||!actx) return;
+  if(actx.state==="suspended") actx.resume();
+  const o=actx.createOscillator(), g=actx.createGain();
+  o.type=t; o.frequency.value=f; o.connect(g); g.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime+d);
+}
+const okSnd=()=>{tone(1046,.08);setTimeout(()=>tone(1568,.12),90);if(navigator.vibrate)navigator.vibrate(60);};
+const doneSnd=()=>{tone(1046,.08);setTimeout(()=>tone(1318,.08),90);setTimeout(()=>tone(1568,.22),180);};
+const ngSnd=()=>{tone(190,.45,"sawtooth");if(navigator.vibrate)navigator.vibrate([250,100,250]);};
+const setSt=(t,c="")=>{$("st").textContent=t;$("st").className=c;};
+
+function loadCsv(txt){
+  const lines=txt.replace(/^\uFEFF/,"").split(/\r?\n/).filter(l=>l.trim());
+  const tmp=[];
+  lines.forEach((l,i)=>{
+    const c=l.split(",").map(v=>v.replace(/^"|"$/g,"").trim());
+    if(c.length<4) return;
+    const q=Number(norm(c[3]));
+    if(i===0 && isNaN(q)) return;
+    if(!c[0]||!c[1]||isNaN(q)||q<=0) return;
+    const cq=Number(norm(c[5]||"1"));
+    tmp.push({orderId:norm(c[0]),itemCode:norm(c[1]),itemName:c[2]||c[1],qty:q,caseCode:norm(c[4]||""),caseQty:(!isNaN(cq)&&cq>=1)?cq:1});
+  });
+  if(!tmp.length){alert("有効データがありません");return;}
+  const mp=new Map();
+  tmp.forEach(r=>{const k=r.orderId+"_"+r.itemCode; mp.has(k)?mp.get(k).qty+=r.qty:mp.set(k,{...r});});
+  rows=[...mp.values()];
+  initData(); render(); setSt("読込完了！現品をスキャンしてください","ok");
+}
+
+function initData(){
+  sState={}; tState={}; ngNum=0; locked=false; $("unlock").style.display="none";
+  const oids=[...new Set(rows.map(r=>r.orderId))];
+  oids.forEach(id=>sState[id]={boxes:[{no:1,items:{}}],cur:0});
+  oid=oids[0]||"";
+  [...new Set(rows.map(r=>r.itemCode))].forEach(c=>tState[c]=0);
+  $("meta").textContent=`${oids.length}件/${rows.length}明細`;
+  $("scanUI").style.display="block"; $("listUI").style.display="block";
+}
+
+const ordRows=id=>rows.filter(r=>r.orderId===id);
+const ordSc=(id,c)=>sState[id]?sState[id].boxes.reduce((a,b)=>a+(b.items[c]||0),0):0;
+const ordDone=id=>ordRows(id).every(r=>ordSc(id,r.itemCode)>=r.qty);
+function totRows(){
+  const m=new Map();
+  rows.forEach(r=>{
+    if(m.has(r.itemCode)){const o=m.get(r.itemCode);o.qty+=r.qty;if(!o.caseCode&&r.caseCode)o.caseCode=r.caseCode;if(o.caseQty===1&&r.caseQty>1)o.caseQty=r.caseQty;}
+    else m.set(r.itemCode,{...r});
+  });
+  return [...m.values()];
+}
+
+function render(){
+  if(!rows.length) return;
+  $("tSingle").classList.toggle("on",mode==="single");
+  $("tTotal").classList.toggle("on",mode==="total");
+  $("singleUI").style.display=mode==="single"?"block":"none";
+  $("uPiece").className=unit==="piece"?"b-nv":"b-ol";
+  $("uCase").className=unit==="case"?"b-or":"b-ol";
+  $("ngCnt").textContent=`NG：${ngNum}件`;
+
+  if(mode==="single"){
+    $("ordSel").innerHTML=Object.keys(sState).map(id=>`<option value="${esc(id)}" ${id===oid?"selected":""}>${ordDone(id)?"【完】":"【未】"}${esc(id)}（${sState[id].boxes.length}箱）</option>`).join("");
+    const st=sState[oid]; $("boxTot").textContent=st.boxes.length;
+    $("boxChips").innerHTML="";
+    st.boxes.forEach((b,i)=>{
+      const n=Object.values(b.items).reduce((x,y)=>x+y,0);
+      const bt=document.createElement("button");
+      bt.className="chip"+(i===st.cur?" cur":"");
+      bt.textContent=`${b.no}箱目(${n}個)`;
+      bt.onclick=()=>{if(!locked){st.cur=i;render();}};
+      $("boxChips").appendChild(bt);
+    });
+    const cur=st.boxes[st.cur], ent=Object.entries(cur.items).filter(([,q])=>q>0);
+    $("boxInfo").textContent=`${cur.no}箱目の中身：`+(ent.length?ent.map(([c,q])=>`${(rows.find(r=>r.itemCode===c)||{}).itemName||c}×${q}`).join(" / "):"なし");
+  }
+
+  const list=mode==="single"?ordRows(oid):totRows();
+  let sumT=0, sumS=0;
+  $("tbody").innerHTML=list.map(r=>{
+    const sc=mode==="single"?ordSc(oid,r.itemCode):(tState[r.itemCode]||0);
+    const rem=r.qty-sc; sumT+=r.qty; sumS+=sc;
+    return `<tr class="${rem===0?"r-done":""} ${r.itemCode===hiCode?"r-hi":""}">
+      <td><strong>${esc(r.itemName)}</strong><br><small>${esc(r.itemCode)}${r.caseCode?" / 箱:"+esc(r.caseCode):""}</small></td>
+      <td class="num">${r.caseQty>1?"1C/"+r.caseQty:"-"}</td>
+      <td class="num">${sc}/${r.qty}</td>
+      <td class="num" style="color:${rem===0?"#1E7E34":"#D93025"}">${rem}</td></tr>`;
+  }).join("");
+  $("prog").textContent=`進捗：${sumS} / ${sumT} 個`;
+}
+
+async function lockErr(msg){
+  ngNum++; locked=true; await stopCam(); ngSnd();
+  setSt("NG！"+msg,"ng"); $("unlock").style.display="block";
+  $("codeIn").disabled=true; $("codeGo").disabled=true; $("camOn").disabled=true; render();
+}
+
+function handleCode(raw){
+  if(locked||!rows.length) return;
+  onSound(); const code=norm(raw); if(!code) return;
+  if(mode==="single" && sState[code]){oid=code;hiCode="";okSnd();setSt(`オーダー「${code}」に切替`,"ok");render();return;}
+  const list=mode==="single"?ordRows(oid):totRows();
+  let m=null, isCaseCd=false;
+  for(const r of list){
+    if(r.itemCode===code){m=r;break;}
+    if(r.caseCode&&r.caseCode===code){m=r;isCaseCd=true;break;}
+  }
+  if(!m) return lockErr(`リストに無い商品です（${code}）`);
+  let add=1;
+  if(isCaseCd||unit==="case"){
+    if(m.caseQty<=1 && unit==="case") return lockErr(`「${m.itemName}」はケース入数未登録です`);
+    add=m.caseQty;
+  }
+  const curSc=mode==="single"?ordSc(oid,m.itemCode):(tState[m.itemCode]||0);
+  const rem=m.qty-curSc;
+  if(rem<=0) return lockErr(`過剰検品！「${m.itemName}」は完了済みです`);
+  if(add>rem) return lockErr(`数量オーバー！残${rem}個に対し${add}個読込`);
+
+  hiCode=m.itemCode;
+  if(mode==="single"){const b=sState[oid].boxes[sState[oid].cur]; b.items[m.itemCode]=(b.items[m.itemCode]||0)+add;}
+  else tState[m.itemCode]=curSc+add;
+  if(unit==="case") unit="piece"; // 戻し忘れ防止
+
+  const nRem=rem-add;
+  if(mode==="single"&&ordDone(oid)){doneSnd();setSt(`🎉 ${oid} 完了！（合計 ${sState[oid].boxes.length}箱）`,"done");}
+  else if(mode==="total"&&totRows().every(r=>(tState[r.itemCode]||0)>=r.qty)){doneSnd();setSt("🎉 トータル全数完了！","done");}
+  else{okSnd();setSt(`OK ${m.itemName} (+${add}個 / 残${nRem})`,"ok");}
+  render();
+}
+
+async function startCam(){
+  if(locked||scanning) return;
+  onSound();
+  if(!qr){
+    const F=Html5QrcodeSupportedFormats;
+    qr=new Html5Qrcode("reader",{formatsToSupport:[F.QR_CODE,F.EAN_13,F.EAN_8,F.CODE_128,F.CODE_39,F.ITF,F.UPC_A],verbose:false});
+  }
+  scanning=true; $("reader").style.display="block"; $("camOn").style.display="none"; $("camOff").style.display="inline-block";
+  try{
+    await qr.start({facingMode:"environment"},{fps:10,qrbox:{width:250,height:130}},t=>{
+      const now=Date.now(); if(now-lastTs<1200) return; lastTs=now; handleCode(t);
+    },()=>{});
+  }catch{await stopCam();setSt("カメラエラー：HTTPS環境と許可設定を確認してください","ng");}
+}
+async function stopCam(){
+  if(qr&&scanning){try{await qr.stop();}catch{}}
+  scanning=false; $("reader").style.display="none"; $("camOn").style.display="inline-block"; $("camOff").style.display="none";
+}
+
+function dlCsv(txt,name){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob(["\uFEFF"+txt],{type:"text/csv;charset=utf-8;"}));
+  a.download=name; a.click();
+}
+
+$("sndBtn").onclick=()=>{if(!snd){onSound();tone(880,.08);}else{snd=false;$("sndBtn").textContent="音：OFF";$("sndBtn").className="b-ol";}};
+$("csvIn").onchange=async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const b=await f.arrayBuffer();
+  try{loadCsv(new TextDecoder("utf-8",{fatal:true}).decode(b));}catch{loadCsv(new TextDecoder("shift-jis").decode(b));}
+  e.target.value="";
+};
+$("sampleBtn").onclick=()=>{onSound();loadCsv("オーダー番号,商品コード,商品名,予定数,ケースコード,ケース入数\nORD-001,4901234567894,定番ボトルA,14,14901234567891,12\nORD-001,4909876543210,小型パーツB,3,,1\nORD-002,4901234567894,定番ボトルA,2,14901234567891,12\nORD-002,QR-ITEM-003,QR管理品C,2,,1");};
+$("tplBtn").onclick=()=>dlCsv("オーダー番号,商品コード,商品名,予定数,ケースコード,ケース入数\r\nORD-001,4901234567894,定番ボトルA,14,14901234567891,12\r\nORD-001,4909876543210,小型パーツB,3,,1","wms_template.csv");
+$("tSingle").onclick=()=>{if(!locked){mode="single";hiCode="";render();}};
+$("tTotal").onclick=()=>{if(!locked){mode="total";hiCode="";render();}};
+$("ordSel").onchange=()=>{if(!locked){oid=$("ordSel").value;hiCode="";render();}};
+$("addBox").onclick=()=>{if(locked)return;const s=sState[oid];s.boxes.push({no:s.boxes.length+1,items:{}});s.cur=s.boxes.length-1;render();};
+$("delBox").onclick=()=>{if(locked)return;const s=sState[oid];if(s.boxes.length<=1)return;if(Object.values(s.boxes[s.cur].items).some(q=>q>0))return alert("空の箱を選んでください");s.boxes.splice(s.cur,1);s.boxes.forEach((b,i)=>b.no=i+1);s.cur=Math.max(0,s.cur-1);render();};
+$("uPiece").onclick=()=>{if(!locked){unit="piece";render();}};
+$("uCase").onclick=()=>{if(!locked){unit="case";setSt("ケース検品：次1回のみ入数加算します");render();}};
+$("camOn").onclick=startCam; $("camOff").onclick=stopCam;
+$("codeIn").onkeydown=e=>{if(e.key==="Enter"){const v=$("codeIn").value;$("codeIn").value="";handleCode(v);}};
+$("codeGo").onclick=()=>{const v=$("codeIn").value;$("codeIn").value="";handleCode(v);$("codeIn").focus();};
+$("unlock").onclick=()=>{locked=false;$("unlock").style.display="none";$("codeIn").disabled=false;$("codeGo").disabled=false;$("camOn").disabled=false;setSt("ロック解除：正しい商品をスキャンしてください");};
+$("expBtn").onclick=()=>{
+  const dt=new Date().toLocaleString("ja-JP"), out=[];
+  if(mode==="single"){
+    out.push("日時,オーダー番号,総箱数,箱番号,商品コード,商品名,箱内数,予定数,判定");
+    Object.keys(sState).forEach(id=>{
+      const s=sState[id], st=ordDone(id)?"完了":"未完", rs=ordRows(id);
+      s.boxes.forEach(b=>Object.entries(b.items).forEach(([c,q])=>{
+        if(q>0){const inf=rs.find(r=>r.itemCode===c)||{};out.push(`"${dt}","${id}",${s.boxes.length},${b.no},"${c}","${inf.itemName||""}",${q},${inf.qty||0},"${st}"`);}
+      }));
+    });
+    dlCsv(out.join("\r\n"),"single_result.csv");
+  }else{
+    out.push("日時,商品コード,商品名,予定総数,検品済,残数,判定");
+    totRows().forEach(r=>{const sc=tState[r.itemCode]||0;out.push(`"${dt}","${r.itemCode}","${r.itemName}",${r.qty},${sc},${r.qty-sc},"${r.qty===sc?"完了":"未完"}"`);});
+    dlCsv(out.join("\r\n"),"total_result.csv");
+  }
+};
+$("rstBtn").onclick=()=>{if(!locked&&confirm("検品数を0に戻しますか？")){initData();render();}};
+window.onbeforeunload=e=>{if(rows.length){e.preventDefault();e.returnValue="";}};
+</script>
+</body>
+</html>
